@@ -340,8 +340,7 @@ class Database:
             ).fetchall()
 
 
-db = Database(DB_PATH)
-            def build_welcome_keyboard(settings: dict[str, str], bot_username: str) -> Optional[InlineKeyboardMarkup]:
+db = Database(DB_PATH)def build_welcome_keyboard(settings: dict[str, str], bot_username: str) -> Optional[InlineKeyboardMarkup]:
     rows: list[list[InlineKeyboardButton]] = []
     reg_url = settings.get("registration_link", "").strip()
     panel_url = settings.get("panel_link", "").strip()
@@ -605,8 +604,7 @@ async def cmd_left(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(
         _format_user_rows(db.list_users("left", 25), "Users Who Left"),
         parse_mode=ParseMode.HTML,
-    )
-    async def cmd_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    )async def cmd_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.effective_user or not update.message or not is_admin(update.effective_user.id):
         return
     message_text = " ".join(context.args).strip()
@@ -822,4 +820,7 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+                              
     
+
+                
