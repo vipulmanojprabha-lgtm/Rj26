@@ -341,9 +341,7 @@ class Database:
 
 
 db = Database(DB_PATH)
-
-
-def build_welcome_keyboard(settings: dict[str, str], bot_username: str) -> Optional[InlineKeyboardMarkup]:
+            def build_welcome_keyboard(settings: dict[str, str], bot_username: str) -> Optional[InlineKeyboardMarkup]:
     rows: list[list[InlineKeyboardButton]] = []
     reg_url = settings.get("registration_link", "").strip()
     panel_url = settings.get("panel_link", "").strip()
@@ -533,4 +531,295 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     else:
         msg = settings.get("welcome_message") or DEFAULT_WELCOME_MSG
         kb = build_welcome_keyboard(settings, context.bot.username or "")
-        await update.message.reply_text(msg, reply_markup
+        await update.message.reply_text(msg, reply_markup=kb, disable_web_page_preview=True)
+
+
+async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user or not update.message or not is_admin(update.effective_user.id):
+        return
+    text = (
+        "<b>🛠 Admin Control Commands</b>\n\n"
+        "/start - Start bot\n"
+        "/stats - Total users, requests & leaves\n"
+        "/users - Saved user records\n"
+        "/pending - Pending join requests\n"
+        "/approved - Approved members\n"
+        "/left - Users who left channel\n"
+        "/broadcast &lt;message&gt; - Broadcast to users\n"
+        "/settings - Links, Channel ID & Messages set karein\n"
+        "/export - CSV file download karein\n"
+        "/help - All commands"
+    )
+    await update.message.reply_text(text, parse_mode=ParseMode.HTML)
+
+
+async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user or not update.message or not is_admin(update.effective_user.id):
+        return
+    s = db.get_stats()
+    settings = db.get_all_settings()
+    text = (
+        "<b>📊 Member & Request Statistics</b>\n\n"
+        f"• Total Tracked Users: <b>{s['total']}</b>\n"
+        f"• Pending Requests: <b>{s['pending']}</b>\n"
+        f"• Approved Members: <b>{s['approved']}</b>\n"
+        f"• Declined Requests: <b>{s['declined']}</b>\n"
+        f"• Users Who Left: <b>{s['left']}</b>\n"
+        f"• Total Join Requests: <b>{s['total_requests']}</b>\n"
+        f"• Total Leave Events: <b>{s['total_leaves']}</b>\n"
+        f"• Auto-Approve: <b>{settings.get('auto_approve', 'off').upper()}</b>"
+    )
+    await update.message.reply_text(text, parse_mode=ParseMode.HTML)
+
+
+async def cmd_users(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user or not update.message or not is_admin(update.effective_user.id):
+        return
+    await update.message.reply_text(
+        _format_user_rows(db.list_users(None, 25), "Saved User Records"),
+        parse_mode=ParseMode.HTML,
+    )
+
+
+async def cmd_pending(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user or not update.message or not is_admin(update.effective_user.id):
+        return
+    await update.message.reply_text(
+        _format_user_rows(db.list_users("pending", 25), "Pending Join Requests"),
+        parse_mode=ParseMode.HTML,
+    )
+
+
+async def cmd_approved(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user or not update.message or not is_admin(update.effective_user.id):
+        return
+    await update.message.reply_text(
+        _format_user_rows(db.list_users("approved", 25), "Approved Members"),
+        parse_mode=ParseMode.HTML,
+    )
+
+
+async def cmd_left(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user or not update.message or not is_admin(update.effective_user.id):
+        return
+    await update.message.reply_text(
+        _format_user_rows(db.list_users("left", 25), "Users Who Left"),
+        parse_mode=ParseMode.HTML,
+    )
+    async def cmd_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user or not update.message or not is_admin(update.effective_user.id):
+        return
+    message_text = " ".join(context.args).strip()
+    if not message_text:
+        await update.message.reply_text("Usage: <code>/broadcast Aapka message</code>", parse_mode=ParseMode.HTML)
+        return
+
+    targets = db.get_broadcast_targets()
+    sent_count = 0
+    failed_count = 0
+    for row in targets:
+        uid = int(row["user_id"])
+        cid = int(row["user_chat_id"] or uid)
+        if await safe_send_dm(context, uid, cid, message_text, None) == "sent_dm":
+            sent_count += 1
+        else:
+            failed_count += 1
+
+    await update.message.reply_text(
+        f"📣 <b>Broadcast Complete</b>\n• Delivered: <b>{sent_count}</b>\n• Failed/Blocked: <b>{failed_count}</b>",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user or not update.message or not is_admin(update.effective_user.id):
+        return
+    rows = db.get_all_users_for_export()
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "user_id",
+            "user_chat_id",
+            "username",
+            "first_name",
+            "join_request_date",
+            "request_status",
+            "approval_date",
+            "leave_date",
+            "join_requests_count",
+            "times_left",
+            "last_message_status",
+            "dm_started",
+        ]
+    )
+    for r in rows:
+        writer.writerow([r[col] for col in r.keys()])
+
+    csv_bytes = io.BytesIO(buf.getvalue().encode("utf-8"))
+    csv_bytes.name = "vipul_tracked_members.csv"
+    await update.message.reply_document(document=csv_bytes, caption=f"Exported {len(rows)} user records.")
+
+
+async def cmd_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user or not update.message or not is_admin(update.effective_user.id):
+        return
+    s = db.get_all_settings()
+    summary = (
+        "<b>⚙️ Bot Settings Panel</b>\n\n"
+        f"1. Channel ID: <code>{s['channel_id'] or 'NOT SET'}</code>\n"
+        f"2. Channel Invite Link: {s['channel_invite_link']}\n"
+        f"3. Registration Link: {s['registration_link']}\n"
+        f"4. Panel Link: {s['panel_link']}\n"
+        f"5. Rejoin Button Link: {s['rejoin_link']}\n"
+        f"6. Auto-Approve: <b>{s['auto_approve'].upper()}</b>\n\n"
+        "Neeche button par click karke update karein:"
+    )
+    keyboard = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("Set Channel ID", callback_data="set_channel_id"),
+                InlineKeyboardButton("Set Invite Link", callback_data="set_channel_invite_link"),
+            ],
+            [
+                InlineKeyboardButton("Set Registration Link", callback_data="set_registration_link"),
+                InlineKeyboardButton("Set Panel Link", callback_data="set_panel_link"),
+            ],
+            [
+                InlineKeyboardButton("Set Rejoin Link", callback_data="set_rejoin_link"),
+                InlineKeyboardButton(f"Auto-Approve: {s['auto_approve'].upper()}", callback_data="toggle_auto_approve"),
+            ],
+            [
+                InlineKeyboardButton("Edit Welcome Msg", callback_data="set_welcome_message"),
+                InlineKeyboardButton("Edit Leave Msg", callback_data="set_leave_message"),
+            ],
+        ]
+    )
+    await update.message.reply_text(
+        summary,
+        reply_markup=keyboard,
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+    )
+
+
+async def handle_settings_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    if not query or not query.from_user or not is_admin(query.from_user.id):
+        return
+    await query.answer()
+    data = query.data or ""
+
+    if data == "toggle_auto_approve":
+        nxt = "on" if db.get_setting("auto_approve").lower() != "on" else "off"
+        db.set_setting("auto_approve", nxt)
+        await query.edit_message_text(f"✅ Auto-Approve ab <b>{nxt.upper()}</b> hai.", parse_mode=ParseMode.HTML)
+        return
+
+    editable_keys = {
+        "set_channel_id": ("channel_id", "Channel ID bhejein (jaise -1001234567890):"),
+        "set_channel_invite_link": ("channel_invite_link", "Channel Invite Link bhejein (https://...):"),
+        "set_registration_link": ("registration_link", "Registration Link bhejein (https://...):"),
+        "set_panel_link": ("panel_link", "Panel Link bhejein (https://...):"),
+        "set_rejoin_link": ("rejoin_link", "Rejoin Button Link bhejein (https://...):"),
+        "set_welcome_message": ("welcome_message", "Naya Welcome Message bhejein:"),
+        "set_leave_message": ("leave_message", "Naya Leave Message bhejein:"),
+    }
+    if data in editable_keys:
+        setting_key, prompt_text = editable_keys[data]
+        context.user_data["awaiting_setting_key"] = setting_key
+        await query.message.reply_text(f"✏️ {prompt_text}")
+
+
+async def handle_admin_text_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user or not update.message or not update.message.text or not is_admin(update.effective_user.id):
+        return
+    key = context.user_data.get("awaiting_setting_key")
+    if not key:
+        return
+
+    val = update.message.text.strip()
+    if key in {"channel_invite_link", "registration_link", "panel_link", "rejoin_link"} and not is_valid_url(val):
+        await update.message.reply_text("❌ Invalid URL! https:// se shuru hona chahiye. Dobara bhejein:")
+        return
+    if key == "channel_id":
+        try:
+            val = str(int(val))
+        except ValueError:
+            await update.message.reply_text("❌ Channel ID number hona chahiye (jaise -1001234567890). Dobara bhejein:")
+            return
+
+    db.set_setting(key, val)
+    context.user_data.pop("awaiting_setting_key", None)
+    await update.message.reply_text(f"✅ <code>{key}</code> update ho gaya!", parse_mode=ParseMode.HTML)
+
+
+async def health_check(request: web.Request) -> web.Response:
+    return web.Response(text="OK - Vipul Smart Bot is Alive 24/7!", status=200)
+
+
+async def post_init(application: Application) -> None:
+    app_web = web.Application()
+    app_web.router.add_get("/", health_check)
+    app_web.router.add_get("/health", health_check)
+
+    runner = web.AppRunner(app_web)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", PORT)
+    await site.start()
+    application.bot_data["web_runner"] = runner
+    logger.info("Anti-sleep HTTP server running on 0.0.0.0:%s", PORT)
+
+
+async def post_shutdown(application: Application) -> None:
+    runner = application.bot_data.get("web_runner")
+    if runner:
+        await runner.cleanup()
+
+
+def main() -> None:
+    app = (
+        Application.builder()
+        .token(BOT_TOKEN)
+        .post_init(post_init)
+        .post_shutdown(post_shutdown)
+        .build()
+    )
+
+    app.add_handler(CommandHandler("start", cmd_start))
+    app.add_handler(CommandHandler("help", cmd_help))
+    app.add_handler(CommandHandler("stats", cmd_stats))
+    app.add_handler(CommandHandler("users", cmd_users))
+    app.add_handler(CommandHandler("pending", cmd_pending))
+    app.add_handler(CommandHandler("approved", cmd_approved))
+    app.add_handler(CommandHandler("left", cmd_left))
+    app.add_handler(CommandHandler("broadcast", cmd_broadcast))
+    app.add_handler(CommandHandler("settings", cmd_settings))
+    app.add_handler(CommandHandler("export", cmd_export))
+
+    app.add_handler(CallbackQueryHandler(handle_settings_callback, pattern=r"^(set_|toggle_auto_approve)"))
+    app.add_handler(
+        MessageHandler(
+            filters.TEXT & ~filters.COMMAND & filters.User(user_id=ADMIN_ID),
+            handle_admin_text_input,
+        )
+    )
+
+    app.add_handler(ChatJoinRequestHandler(handle_join_request))
+    app.add_handler(ChatMemberHandler(handle_chat_member_update, chat_member_types=ChatMemberHandler.CHAT_MEMBER))
+
+    logger.info("Starting Vipul Smart Member Tracking & Auto DM Bot...")
+    app.run_polling(
+        allowed_updates=[
+            Update.MESSAGE,
+            Update.CALLBACK_QUERY,
+            Update.CHAT_JOIN_REQUEST,
+            Update.CHAT_MEMBER,
+        ],
+        drop_pending_updates=False,
+    )
+
+
+if __name__ == "__main__":
+    main()
+    
